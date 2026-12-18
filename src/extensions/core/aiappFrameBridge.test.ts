@@ -167,4 +167,103 @@ describe('aiappFrameBridge', () => {
 
     dispose()
   })
+
+  it('resolves parent origin via ancestorOrigins when referrer is empty (no-referrer)', () => {
+    const posted: Array<{ msg: unknown; origin: string }> = []
+    const dispose = installAiappFrameBridge({
+      parentWindow: {
+        postMessage: (msg, origin) => {
+          posted.push({ msg, origin })
+        }
+      },
+      referrer: '',
+      ancestorOrigins: ['http://127.0.0.1:19803'],
+      eventTarget: {
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined
+      }
+    })
+    expect(posted).toEqual([
+      {
+        msg: { protocol: FRAME_PROTOCOL, type: 'ready' },
+        origin: 'http://127.0.0.1:19803'
+      }
+    ])
+    dispose()
+  })
+
+  it('stays silent when both referrer and ancestorOrigins are empty until first valid parent message, then locks origin', () => {
+    const listeners = new Map<string, Set<EventListener>>()
+    const posted: Array<{ msg: unknown; origin: string }> = []
+    const parentWindow = {
+      postMessage: (msg: unknown, origin: string) => {
+        posted.push({ msg, origin })
+      }
+    }
+    const dispose = installAiappFrameBridge({
+      parentWindow,
+      referrer: '',
+      ancestorOrigins: [],
+      eventTarget: {
+        addEventListener: (
+          type: string,
+          fn: EventListenerOrEventListenerObject
+        ) => {
+          if (typeof fn !== 'function') return
+          const set = listeners.get(type) ?? new Set()
+          set.add(fn)
+          listeners.set(type, set)
+        },
+        removeEventListener: (
+          type: string,
+          fn: EventListenerOrEventListenerObject
+        ) => {
+          if (typeof fn !== 'function') return
+          listeners.get(type)?.delete(fn)
+        }
+      }
+    })
+    expect(posted).toHaveLength(0)
+
+    const emit = (origin: string, data: unknown) => {
+      const event = new MessageEvent('message', { origin, data })
+      Object.defineProperty(event, 'source', { value: parentWindow })
+      for (const fn of listeners.get('message') ?? []) fn(event)
+    }
+
+    // Invalid protocol does not lock origin
+    emit('http://127.0.0.1:19803', {
+      protocol: 'other/1',
+      type: 'ping',
+      nonce: 'x'
+    })
+    expect(posted).toHaveLength(0)
+
+    // First valid message locks origin, emits ready, and answers pong
+    emit('http://127.0.0.1:19803', {
+      protocol: FRAME_PROTOCOL,
+      type: 'ping',
+      nonce: 'n1'
+    })
+    expect(posted).toEqual([
+      {
+        msg: { protocol: FRAME_PROTOCOL, type: 'ready' },
+        origin: 'http://127.0.0.1:19803'
+      },
+      {
+        msg: { protocol: FRAME_PROTOCOL, type: 'pong', nonce: 'n1' },
+        origin: 'http://127.0.0.1:19803'
+      }
+    ])
+
+    // Subsequent message from different origin is dropped
+    emit('https://evil.example', {
+      protocol: FRAME_PROTOCOL,
+      type: 'ping',
+      nonce: 'n2'
+    })
+    expect(posted).toHaveLength(2)
+
+    dispose()
+  })
 })

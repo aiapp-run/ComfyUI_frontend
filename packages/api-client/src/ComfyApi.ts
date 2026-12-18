@@ -118,7 +118,10 @@ const POLICY_VIOLATION_CLOSE_CODE = 1008
 const MAX_USER_CONFIG_BYTES = 1024 * 1024
 
 function parseUserConfigPayload(raw: unknown): UserConfigResponse | null {
-  const base = zGetUsersInfoResponse.passthrough().safeParse(raw)
+  const base = zGetUsersInfoResponse
+    .partial({ migrated: true })
+    .passthrough()
+    .safeParse(raw)
   if (!base.success || base.data.storage !== 'server') return null
   const rawUsers = base.data['users']
   if (rawUsers === undefined) {

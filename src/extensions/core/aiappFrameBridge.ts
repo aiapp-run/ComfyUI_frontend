@@ -90,7 +90,27 @@ function isPolluted(value: unknown, depth: number): boolean {
   return false
 }
 
-export function resolveParentOrigin(referrer: string): string | null {
+export function resolveParentOrigin(
+  referrer: string,
+  ancestorOrigins?: ArrayLike<string> | null
+): string | null {
+  if (ancestorOrigins && ancestorOrigins.length > 0) {
+    const first = ancestorOrigins[0]
+    if (typeof first === 'string' && first.trim().length > 0) {
+      try {
+        const parsed = new URL(first.trim())
+        if (
+          (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+          parsed.origin &&
+          parsed.origin !== 'null'
+        ) {
+          return parsed.origin
+        }
+      } catch {
+        // Fall through to referrer check
+      }
+    }
+  }
   const trimmed = referrer.trim()
   if (!trimmed) return null
   try {
@@ -207,6 +227,7 @@ export interface FrameBridgeEnvironment {
   }
   readonly eventTarget: Pick<Window, 'addEventListener' | 'removeEventListener'>
   readonly referrer: string
+  readonly ancestorOrigins?: ArrayLike<string> | null
   readonly setTheme?: (theme: FrameTheme) => Promise<void> | void
   readonly setLocale?: (locale: FrameLocale) => Promise<unknown> | void
   readonly fetchApi?: (route: string, init?: RequestInit) => Promise<Response>
@@ -224,11 +245,16 @@ export function installAiappFrameBridge(
   const parentWindow = env?.parentWindow ?? window.parent
   if (parentWindow === window && !env?.parentWindow) return () => undefined
 
-  const parentOrigin = resolveParentOrigin(env?.referrer ?? document.referrer)
-  if (!parentOrigin) return () => undefined
+  let lockedParentOrigin = resolveParentOrigin(
+    env?.referrer ?? document.referrer,
+    env?.ancestorOrigins !== undefined
+      ? env.ancestorOrigins
+      : window.location.ancestorOrigins
+  )
 
   const post = (message: FrameToHostMessage): void => {
-    parentWindow.postMessage(message, parentOrigin)
+    if (!lockedParentOrigin) return
+    parentWindow.postMessage(message, lockedParentOrigin)
   }
 
   const applyTheme =
@@ -333,9 +359,17 @@ export function installAiappFrameBridge(
   }
 
   const onMessage = (event: MessageEvent): void => {
-    if (event.source !== parentWindow || event.origin !== parentOrigin) return
+    if (event.source !== parentWindow) return
     const msg = parseHostToFrameMessage(event.data)
     if (!msg) return
+    if (lockedParentOrigin === null) {
+      const candidateOrigin = resolveParentOrigin(event.origin)
+      if (!candidateOrigin) return
+      lockedParentOrigin = candidateOrigin
+      post({ protocol: FRAME_PROTOCOL, type: 'ready' })
+    } else if (event.origin !== lockedParentOrigin) {
+      return
+    }
     switch (msg.type) {
       case 'ping':
         post({ protocol: FRAME_PROTOCOL, type: 'pong', nonce: msg.nonce })
@@ -423,6 +457,8 @@ export function installAiappFrameBridge(
   }
 
   hostWindow.addEventListener('pagehide', dispose, { once: true })
-  post({ protocol: FRAME_PROTOCOL, type: 'ready' })
+  if (lockedParentOrigin !== null) {
+    post({ protocol: FRAME_PROTOCOL, type: 'ready' })
+  }
   return dispose
 }
