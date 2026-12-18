@@ -4,7 +4,8 @@ import { computed, ref, watch } from 'vue'
 import {
   createRouter,
   createWebHashHistory,
-  createWebHistory
+  createWebHistory,
+  START_LOCATION
 } from 'vue-router'
 import type {
   LocationQueryRaw,
@@ -45,6 +46,7 @@ import { useAuthDialogs } from '@/platform/auth/composables/useAuthDialogs'
 import { useApiKeyAuthStore } from '@/platform/auth/stores/apiKeyAuthStore'
 import { useAuthStore } from '@/platform/auth/stores/authStore'
 import { useDialogStore } from '@/stores/dialogStore'
+import { useBootstrapStore } from '@/stores/bootstrapStore'
 import { useUserStore } from '@/platform/localUsers/userStore'
 import LayoutDefault from '@/views/layouts/LayoutDefault.vue'
 
@@ -139,6 +141,17 @@ export async function createAppRouter(): Promise<Router> {
   })
 
   installPreservedQueryTracker(router, PRESERVED_QUERY_DEFINITIONS)
+
+  const stopStartupErrors = router.onError((cause) => {
+    if (router.currentRoute.value === START_LOCATION)
+      useBootstrapStore().recordStartupFailure(cause)
+  })
+  const stopStartupObservation = router.afterEach(() => {
+    if (router.currentRoute.value !== START_LOCATION) {
+      stopStartupErrors()
+      stopStartupObservation()
+    }
+  })
 
   router.beforeEach((to) => {
     captureOAuthRequestId(to.query)

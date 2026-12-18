@@ -7909,5 +7909,10 @@
     "showMinimap": "显示小地图",
     "zoomPercentage": "缩放百分比",
     "zoomToFit": "适合画面"
+  },
+  "editorStartup": {
+    "failed": "编辑器未能启动",
+    "retryHelp": "请重新加载页面以重试启动编辑器。",
+    "reload": "重新加载"
   }
 }

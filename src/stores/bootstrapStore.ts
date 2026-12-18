@@ -1,6 +1,7 @@
 import { until, useAsyncState } from '@vueuse/core'
 import axios from 'axios'
 import { defineStore, storeToRefs } from 'pinia'
+import { shallowRef } from 'vue'
 
 import { bootCloudIdentity } from '@/platform/auth/session/cloudIdentityBoot'
 import { needsWorkspaceAccountChoice } from '@/platform/auth/session/workspaceSignInHandoff'
@@ -133,6 +134,8 @@ export const useBootstrapStore = defineStore('bootstrap', () => {
   )
 
   let storesLoaded = false
+  const startupFailure = shallowRef<{ cause: unknown }>()
+  let pending: Promise<void> | undefined
 
   function loadAuthenticatedStores(): Promise<void>[] {
     if (storesLoaded) return []
@@ -146,7 +149,7 @@ export const useBootstrapStore = defineStore('bootstrap', () => {
     ]
   }
 
-  async function startStoreBootstrap() {
+  async function loadStoreBootstrap() {
     void loadI18n()
 
     if (isCloud) {
@@ -185,9 +188,31 @@ export const useBootstrapStore = defineStore('bootstrap', () => {
     })
   }
 
+  function recordStartupFailure(cause: unknown): void {
+    if (startupFailure.value && startupFailure.value.cause === cause) return
+    startupFailure.value = { cause }
+    reportError(cause, {
+      surface: 'platform',
+      errorType: 'failure_initializing_editor_stores'
+    })
+  }
+
+  function startStoreBootstrap(): Promise<void> {
+    if (pending) return pending
+    startupFailure.value = undefined
+    pending = loadStoreBootstrap()
+      .catch(recordStartupFailure)
+      .finally(() => {
+        pending = undefined
+      })
+    return pending
+  }
+
   return {
     isI18nReady,
     i18nError,
+    startupFailure,
+    recordStartupFailure,
     startStoreBootstrap
   }
 })

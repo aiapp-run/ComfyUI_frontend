@@ -7909,5 +7909,10 @@
     "signUp": "Sign up",
     "bannerText": "You're exploring Comfy Cloud without an account",
     "bannerAction": "Sign in to run"
+  },
+  "editorStartup": {
+    "failed": "The editor could not start",
+    "retryHelp": "Reload the page to try starting the editor again.",
+    "reload": "Reload"
   }
 }

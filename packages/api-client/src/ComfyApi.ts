@@ -12,6 +12,7 @@ import type {
 import {
   zGetEmbeddingsResponse,
   zGetExtensionsResponse,
+  zGetUsersInfoResponse,
   zJobCancelResponse,
   zJobsCancelResponse,
   zPostAssetsFromWorkflowResponse
@@ -110,6 +111,64 @@ import type { HeldJobsResumeOutcome } from './resumeHeldJobs'
 const SERVER_FEATURE_FLAGS_TIMEOUT_MS = 5_000
 const GLOBAL_SUBGRAPH_FETCH_CONCURRENCY = 6
 const POLICY_VIOLATION_CLOSE_CODE = 1008
+const MAX_USER_CONFIG_BYTES = 1024 * 1024
+
+function parseUserConfigPayload(raw: unknown): UserConfigResponse | null {
+  const base = zGetUsersInfoResponse.passthrough().safeParse(raw)
+  if (!base.success || base.data.storage !== 'server') return null
+  const rawUsers = base.data['users']
+  if (rawUsers === undefined) {
+    return { storage: 'server', migrated: base.data.migrated }
+  }
+  if (
+    typeof rawUsers !== 'object' ||
+    rawUsers === null ||
+    Array.isArray(rawUsers)
+  ) {
+    return null
+  }
+  const users: Record<string, string> = {}
+  for (const [k, v] of Object.entries(rawUsers)) {
+    if (typeof v !== 'string') return null
+    users[k] = v
+  }
+  return { storage: 'server', migrated: base.data.migrated, users }
+}
+
+async function readBoundedText(
+  response: Response,
+  maxBytes: number
+): Promise<string> {
+  if (!response.body) {
+    const text = await response.text()
+    if (new TextEncoder().encode(text).byteLength > maxBytes) {
+      return Promise.reject(
+        new Error(`Response body exceeds ${maxBytes} bytes`)
+      )
+    }
+    return text
+  }
+  const reader = response.body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  for (let step = await reader.read(); !step.done; step = await reader.read()) {
+    total += step.value.byteLength
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => undefined)
+      return Promise.reject(
+        new Error(`Response body exceeds ${maxBytes} bytes`)
+      )
+    }
+    chunks.push(step.value)
+  }
+  const merged = new Uint8Array(total)
+  let offset = 0
+  for (const chunk of chunks) {
+    merged.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return new TextDecoder('utf-8', { fatal: true }).decode(merged)
+}
 
 interface QueuePromptRequestBody {
   client_id: string
@@ -1937,7 +1996,34 @@ export class ComfyApi extends EventTarget {
    * Gets user configuration data and where data should be stored
    */
   async getUserConfig(): Promise<UserConfigResponse> {
-    return (await this.fetchApi('/users')).json()
+    const controller = new AbortController()
+    const timeout = setTimeout(
+      () =>
+        controller.abort(
+          new DOMException('User configuration read timeout', 'TimeoutError')
+        ),
+      FETCH_RESPONSE_HEADERS_TIMEOUT_MS
+    )
+    try {
+      const response = await this.fetchApi('/users', {
+        signal: controller.signal
+      })
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => undefined)
+        return Promise.reject(
+          new Error(`User configuration request failed (${response.status})`)
+        )
+      }
+      const rawText = await readBoundedText(response, MAX_USER_CONFIG_BYTES)
+      const parsed: unknown = JSON.parse(rawText)
+      const validated = parseUserConfigPayload(parsed)
+      if (validated === null) {
+        return Promise.reject(new Error('Invalid user configuration response'))
+      }
+      return validated
+    } finally {
+      clearTimeout(timeout)
+    }
   }
 
   /**

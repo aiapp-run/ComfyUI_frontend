@@ -1,8 +1,19 @@
 <template>
   <TooltipProvider>
-    <router-view />
+    <section
+      v-if="bootstrapStore.startupFailure"
+      role="alert"
+      class="flex size-full items-center justify-center bg-background p-6 text-foreground"
+    >
+      <div class="max-w-md space-y-4">
+        <h1 class="text-xl font-semibold">{{ $t('editorStartup.failed') }}</h1>
+        <p class="text-muted-foreground">{{ $t('editorStartup.retryHelp') }}</p>
+        <Button @click="reloadEditor">{{ $t('editorStartup.reload') }}</Button>
+      </div>
+    </section>
+    <router-view v-else />
     <GlobalDialog />
-    <SessionReconnecting v-if="isCloud" />
+    <SessionReconnecting v-if="isCloud && !bootstrapStore.startupFailure" />
   </TooltipProvider>
   <div
     v-show="isLoading"
@@ -14,9 +25,17 @@
 
 <script setup lang="ts">
 import { useEventListener } from '@vueuse/core'
-import { computed, markRaw, onMounted, provide, watch } from 'vue'
+import {
+  computed,
+  markRaw,
+  onMounted,
+  provide,
+  watch,
+  watchPostEffect
+} from 'vue'
 
 import GlobalDialog from '@/components/dialog/GlobalDialog.vue'
+import Button from '@comfyorg/design-system/button/Button'
 import { useAgentExtensionNotices } from '@/composables/useAgentExtensionNotices'
 import { AskAgentPortKey } from '@/platform/workflowErrors/askAgentPort'
 import { createAskAgentPort } from '@/workbench/extensions/agent/composables/agent/createAskAgentPort'
@@ -33,6 +52,7 @@ import '@/scripts/app'
 import { useApp } from '@/scripts/appInstance'
 import { createExtensionDialogService } from '@/services/extensionDialogService'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
+import { useBootstrapStore } from '@/stores/bootstrapStore'
 import { electronAPI } from '@/utils/envUtil'
 import {
   isAppChunkLoadFailure,
@@ -43,6 +63,7 @@ import { useProjectSelectionEffects } from '@/platform/workspace/projects/usePro
 
 provide(AskAgentPortKey, createAskAgentPort())
 const workspaceStore = useWorkspaceStore()
+const bootstrapStore = useBootstrapStore()
 useApp().extensionManager = Object.assign(workspaceStore, {
   dialog: markRaw(createExtensionDialogService())
 })
@@ -50,7 +71,18 @@ useApp().extensionManager = Object.assign(workspaceStore, {
 const conflictDetection = useConflictDetection()
 useAgentExtensionNotices()
 if (isCloud) useProjectSelectionEffects()
-const isLoading = computed<boolean>(() => workspaceStore.spinner)
+const isLoading = computed<boolean>(
+  () => workspaceStore.spinner && !bootstrapStore.startupFailure
+)
+
+function reloadEditor() {
+  window.location.reload()
+}
+
+watchPostEffect(() => {
+  if (bootstrapStore.startupFailure)
+    document.getElementById('splash-loader')?.remove()
+})
 
 watch(
   isLoading,
