@@ -721,8 +721,10 @@ watch(
     if (!oldLocale) return
     await Promise.all([
       until(() => isSettingsReady.value || !!settingsError.value).toBe(true),
-      until(() => isI18nReady.value || !!i18nError.value).toBe(true)
+      until(() => isI18nReady.value || !!i18nError.value).toBe(true),
+      until(() => comfyAppReady.value || disposed).toBe(true)
     ])
+    if (disposed || !comfyApp.isGraphReady) return
     if (settingsError.value || i18nError.value) {
       console.warn(
         'Somehow the Locale setting was changed while the settings or i18n had a setup error'
