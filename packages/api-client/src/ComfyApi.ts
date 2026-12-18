@@ -26,6 +26,10 @@ import { ref } from 'vue'
 import { combineAbortSignals, createTimeoutSignal } from './abortSignal'
 import { createConcurrencyLimit } from './concurrencyLimit'
 import defaultClientFeatureFlags from './clientFeatureFlags.json' with { type: 'json' }
+import {
+  appendEditorSession,
+  editorSessionFromNavigation
+} from './editorSessionUrl'
 import type { ApiAuthProvider, AuthTokenRequest } from './apiAuthProvider'
 import { anonymousApiAuthProvider } from './apiAuthProvider'
 import { authCredentialOf, notifyAuthCredential } from './authCredential'
@@ -655,6 +659,8 @@ export class ComfyApi extends EventTarget {
    */
   captureLaunchContext(): void {
     this.launchContext ??= readLaunchContext(this.ports.isCloud)
+    const editorSession = editorSessionFromNavigation(location.search)
+    if (editorSession) window.name = editorSession
   }
 
   private get capturedLaunchContext(): LaunchContext {
@@ -688,7 +694,7 @@ export class ComfyApi extends EventTarget {
   }
 
   internalURL(route: string): string {
-    return this.api_base + '/internal' + route
+    return appendEditorSession(this.api_base + '/internal' + route, window.name)
   }
 
   apiURL(route: string): string {
@@ -700,8 +706,10 @@ export class ComfyApi extends EventTarget {
 
   /** For requests whose headers already name the workspace. */
   private unscopedApiURL(route: string): string {
-    if (route.startsWith('/api')) return this.api_base + route
-    return this.api_base + '/api' + route
+    const url = route.startsWith('/api')
+      ? this.api_base + route
+      : this.api_base + '/api' + route
+    return route ? appendEditorSession(url, window.name) : url
   }
 
   fileURL(route: string): string {
@@ -956,6 +964,13 @@ export class ComfyApi extends EventTarget {
       .then((res) => {
         if (project && res.status === 404) {
           this.ports.onProjectNotFound?.(project.projectId)
+        }
+        if (
+          !this.ports.isCloud &&
+          res.status === 401 &&
+          typeof window !== 'undefined'
+        ) {
+          window.dispatchEvent(new CustomEvent('aiapp:unauthorized'))
         }
         return res
       })

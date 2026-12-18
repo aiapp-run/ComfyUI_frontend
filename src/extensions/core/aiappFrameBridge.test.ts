@@ -1,0 +1,170 @@
+import { describe, expect, it, vi } from 'vitest'
+
+import {
+  FRAME_PROTOCOL,
+  installAiappFrameBridge,
+  parseHostToFrameMessage,
+  resolveParentOrigin
+} from './aiappFrameBridge'
+
+describe('aiappFrameBridge', () => {
+  it('resolves only valid http/https parent origins from referrer', () => {
+    expect(resolveParentOrigin('https://domon.ai/workspace?foo=1')).toBe(
+      'https://domon.ai'
+    )
+    expect(resolveParentOrigin('http://127.0.0.1:19750/')).toBe(
+      'http://127.0.0.1:19750'
+    )
+    expect(resolveParentOrigin('javascript:alert(1)')).toBeNull()
+    expect(resolveParentOrigin('')).toBeNull()
+  })
+
+  it('rejects polluted or malformed host messages', () => {
+    const polluted = JSON.parse(
+      '{"protocol":"comfy-frame/1","type":"ping","nonce":"n1","__proto__":{"x":1}}'
+    )
+    expect(parseHostToFrameMessage(polluted)).toBeNull()
+    expect(
+      parseHostToFrameMessage({
+        protocol: 'other/1',
+        type: 'ping',
+        nonce: 'n1'
+      })
+    ).toBeNull()
+    expect(
+      parseHostToFrameMessage({
+        protocol: FRAME_PROTOCOL,
+        type: 'openWorkflow',
+        requestId: '../bad',
+        source: { kind: 'published', slug: 'ok' }
+      })
+    ).toBeNull()
+  })
+
+  it('emits ready, answers ping/pong, syncs theme/locale, and opens workflows', async () => {
+    const listeners = new Map<string, Set<EventListener>>()
+    const posted: unknown[] = []
+    const parentWindow = {
+      postMessage: (msg: unknown) => {
+        posted.push(msg)
+      }
+    }
+    const setTheme = vi.fn()
+    const setLocale = vi.fn()
+    const loadGraph = vi.fn(async () => true)
+    const fetchApi = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            workflow: { nodes: [{ id: 1, type: 'Note' }], links: [] },
+            label: 'Test Flow'
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        )
+    )
+
+    const dispose = installAiappFrameBridge({
+      parentWindow,
+      referrer: 'http://127.0.0.1:19750/',
+      eventTarget: {
+        addEventListener: (
+          type: string,
+          fn: EventListenerOrEventListenerObject
+        ) => {
+          if (typeof fn !== 'function') return
+          const set = listeners.get(type) ?? new Set()
+          set.add(fn)
+          listeners.set(type, set)
+        },
+        removeEventListener: (
+          type: string,
+          fn: EventListenerOrEventListenerObject
+        ) => {
+          if (typeof fn !== 'function') return
+          listeners.get(type)?.delete(fn)
+        }
+      },
+      setTheme,
+      setLocale,
+      fetchApi,
+      loadGraph
+    })
+
+    expect(posted[0]).toEqual({ protocol: FRAME_PROTOCOL, type: 'ready' })
+
+    const emitMessage = (
+      origin: string,
+      data: unknown,
+      source = parentWindow
+    ) => {
+      const event = new MessageEvent('message', { origin, data })
+      Object.defineProperty(event, 'source', { value: source })
+      for (const fn of listeners.get('message') ?? []) fn(event)
+    }
+
+    // Wrong origin is ignored
+    emitMessage('https://evil.example', {
+      protocol: FRAME_PROTOCOL,
+      type: 'ping',
+      nonce: 'x'
+    })
+    expect(posted).toHaveLength(1)
+
+    // Valid ping -> pong
+    emitMessage('http://127.0.0.1:19750', {
+      protocol: FRAME_PROTOCOL,
+      type: 'ping',
+      nonce: 'n-1'
+    })
+    expect(posted[1]).toEqual({
+      protocol: FRAME_PROTOCOL,
+      type: 'pong',
+      nonce: 'n-1'
+    })
+
+    // Sync theme & locale
+    emitMessage('http://127.0.0.1:19750', {
+      protocol: FRAME_PROTOCOL,
+      type: 'sync-theme',
+      theme: 'light'
+    })
+    emitMessage('http://127.0.0.1:19750', {
+      protocol: FRAME_PROTOCOL,
+      type: 'sync-locale',
+      locale: 'zh'
+    })
+    expect(setTheme).toHaveBeenCalledWith('light')
+    expect(setLocale).toHaveBeenCalledWith('zh')
+
+    // openWorkflow
+    emitMessage('http://127.0.0.1:19750', {
+      protocol: FRAME_PROTOCOL,
+      type: 'openWorkflow',
+      requestId: 'req-1',
+      source: { kind: 'published', slug: 'demo-flow' }
+    })
+    await vi.waitFor(() => {
+      expect(posted).toContainEqual({
+        protocol: FRAME_PROTOCOL,
+        type: 'workflowOpened',
+        requestId: 'req-1'
+      })
+    })
+    expect(fetchApi).toHaveBeenCalledWith('/workflows/published/demo-flow', {
+      cache: 'no-store'
+    })
+
+    // Unauthorized event emits status error
+    for (const fn of listeners.get('aiapp:unauthorized') ?? []) {
+      fn(new CustomEvent('aiapp:unauthorized'))
+    }
+    expect(posted).toContainEqual({
+      protocol: FRAME_PROTOCOL,
+      type: 'status',
+      phase: 'error',
+      detail: 'unauthorized'
+    })
+
+    dispose()
+  })
+})

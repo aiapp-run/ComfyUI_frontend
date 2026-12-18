@@ -249,6 +249,7 @@ import { useWorkflowService } from '@/platform/workflow/core/services/workflowSe
 import { useWorkflowStore } from '@/platform/workflow/management/stores/workflowStore'
 import { useWorkflowAutoSave } from '@/platform/workflow/persistence/composables/useWorkflowAutoSave'
 import { useWorkflowPersistenceV2 as useWorkflowPersistence } from '@/platform/workflow/persistence/composables/useWorkflowPersistenceV2'
+import { useEditorLaunchWorkflow } from '@/platform/workflow/persistence/composables/useEditorLaunchWorkflow'
 import { useNodeDataStore } from '@/stores/nodeDataStore'
 import { useCanvasStore } from '@/renderer/core/canvas/canvasStore'
 import { useCanvasInteractions } from '@/renderer/core/canvas/useCanvasInteractions'
@@ -1296,7 +1297,10 @@ onMounted(async () => {
           hasLinkedTemplateNavigation,
           deploymentConfirmed
         )
-        if (!workflowStore.activeWorkflow)
+        const launchOutcome = !hasLinkedTemplateNavigation
+          ? await useEditorLaunchWorkflow().loadEditorLaunchWorkflow()
+          : 'not-present'
+        if (launchOutcome !== 'loaded' && !workflowStore.activeWorkflow)
           await useWorkflowService().loadDefaultWorkflow()
         await useFirstRunEntry().handleStartupOutcome(startupOutcome)
         return result

@@ -180,6 +180,11 @@ async function registerInOrder() {
 
   await registerElectronAdapterExtension()
 
+  if (typeof window !== 'undefined' && window.parent !== window) {
+    const { installAiappFrameBridge } = await import('./aiappFrameBridge')
+    disposers.push(installAiappFrameBridge())
+  }
+
   if (__DISTRIBUTION__ === 'cloud') {
     const cloudRemoteConfig = await loadGuardedCoreExtension(
       () => import('./cloudRemoteConfig'),
