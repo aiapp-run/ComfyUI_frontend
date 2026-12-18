@@ -68,6 +68,34 @@ function parseEditorLaunchPayload(
   return { ok: true, launch: { label, workflow } }
 }
 
+const SHARE_SLUG_RE = /^[A-Za-z0-9_-]{8,64}$/
+
+export function readShareSlugFromSearch(search: string): string | null {
+  if (!search) return null
+  try {
+    const params = new URLSearchParams(search)
+    const raw = params.get('share')?.trim() ?? ''
+    return SHARE_SLUG_RE.test(raw) ? raw : null
+  } catch {
+    return null
+  }
+}
+
+function stripShareParamFromLocation(): void {
+  try {
+    const current = new URL(window.location.href)
+    if (!current.searchParams.has('share')) return
+    current.searchParams.delete('share')
+    window.history.replaceState(
+      window.history.state,
+      '',
+      `${current.pathname}${current.search}${current.hash}`
+    )
+  } catch {
+    // Ignore history errors in restricted frames
+  }
+}
+
 function failedLaunch(cause: unknown): 'failed' {
   reportError(cause, {
     errorType: 'error_loading_editor_launch',
@@ -76,67 +104,120 @@ function failedLaunch(cause: unknown): 'failed' {
   return 'failed'
 }
 
+async function loadWorkflowObjectIntoCanvas(
+  rawWorkflow: Record<string, unknown>,
+  label: string
+): Promise<'loaded' | 'failed'> {
+  const app = useApp()
+  if (app.isApiJson(rawWorkflow)) {
+    await app.loadApiJson(rawWorkflow, label)
+    return 'loaded'
+  }
+  const validated: ComfyWorkflowJSON | null = await validateComfyWorkflow(
+    rawWorkflow,
+    (message) => {
+      failedLaunch(new Error(message))
+    }
+  )
+  if (!validated) return 'failed'
+  await app.loadGraphData(validated, true, true, label)
+  return 'loaded'
+}
+
 export function useEditorLaunchWorkflow() {
-  async function loadEditorLaunchWorkflow(): Promise<
-    'not-present' | 'loaded' | 'failed'
-  > {
-    if (!window.name.startsWith('eds_')) return 'not-present'
+  async function loadSharedWorkflowBySlug(
+    shareId: string
+  ): Promise<'loaded' | 'failed'> {
     try {
       const response = await api.fetchApi(
-        `/editor-launch?client_id=${encodeURIComponent(window.name)}`,
+        `/workflows/published/${encodeURIComponent(shareId)}`,
         { cache: 'no-store' }
       )
       if (!response.ok) {
         await response.body?.cancel().catch(() => undefined)
-        return failedLaunch(`Editor launch refused (${response.status})`)
+        return failedLaunch(`Shared workflow load refused (${response.status})`)
       }
       const raw: unknown = await response.json()
-      const parsed = parseEditorLaunchPayload(raw)
-      if (!parsed.ok) return failedLaunch('Invalid editor launch payload')
-      if (!parsed.launch) return 'not-present'
-
-      if (parsed.launch.saved_workflow) {
-        const store = useWorkflowStore()
-        await store.syncWorkflows()
-        const workflow = store.getWorkflowByPath(
-          parsed.launch.saved_workflow.path
-        )
-        if (!workflow)
-          return failedLaunch('Selected saved workflow is unavailable')
-        return (await useWorkflowService().openWorkflow(workflow, {
-          force: true
-        }))
-          ? 'loaded'
-          : failedLaunch('Selected saved workflow could not be opened')
+      if (!isPlainObject(raw)) {
+        return failedLaunch('Invalid shared workflow payload')
       }
-
-      const rawWorkflow = parsed.launch.workflow
-      if (!rawWorkflow) return 'not-present'
-      const app = useApp()
-      if (app.isApiJson(rawWorkflow)) {
-        await app.loadApiJson(
-          rawWorkflow,
-          parsed.launch.label ?? 'Launch workflow'
-        )
-        return 'loaded'
+      const workflowCandidate = isPlainObject(raw['workflow_json'])
+        ? raw['workflow_json']
+        : isPlainObject(raw['workflow'])
+          ? raw['workflow']
+          : null
+      if (!workflowCandidate) {
+        return failedLaunch('Shared workflow payload missing workflow_json')
       }
-      const validated: ComfyWorkflowJSON | null = await validateComfyWorkflow(
-        rawWorkflow,
-        (message) => {
-          failedLaunch(new Error(message))
-        }
+      const label =
+        typeof raw['name'] === 'string' && raw['name'].trim().length > 0
+          ? raw['name']
+          : typeof raw['label'] === 'string' && raw['label'].trim().length > 0
+            ? raw['label']
+            : 'Shared workflow'
+      const outcome = await loadWorkflowObjectIntoCanvas(
+        workflowCandidate,
+        label
       )
-      if (!validated) return 'failed'
-      await app.loadGraphData(
-        validated,
-        true,
-        true,
-        parsed.launch.label ?? 'Launch workflow'
-      )
-      return 'loaded'
+      if (outcome === 'loaded') {
+        stripShareParamFromLocation()
+      }
+      return outcome
     } catch (cause) {
       return failedLaunch(cause)
     }
+  }
+
+  async function loadEditorLaunchWorkflow(): Promise<
+    'not-present' | 'loaded' | 'failed'
+  > {
+    if (window.name.startsWith('eds_')) {
+      try {
+        const response = await api.fetchApi(
+          `/editor-launch?client_id=${encodeURIComponent(window.name)}`,
+          { cache: 'no-store' }
+        )
+        if (!response.ok) {
+          await response.body?.cancel().catch(() => undefined)
+          return failedLaunch(`Editor launch refused (${response.status})`)
+        }
+        const raw: unknown = await response.json()
+        const parsed = parseEditorLaunchPayload(raw)
+        if (!parsed.ok) return failedLaunch('Invalid editor launch payload')
+        if (parsed.launch) {
+          if (parsed.launch.saved_workflow) {
+            const store = useWorkflowStore()
+            await store.syncWorkflows()
+            const workflow = store.getWorkflowByPath(
+              parsed.launch.saved_workflow.path
+            )
+            if (!workflow)
+              return failedLaunch('Selected saved workflow is unavailable')
+            return (await useWorkflowService().openWorkflow(workflow, {
+              force: true
+            }))
+              ? 'loaded'
+              : failedLaunch('Selected saved workflow could not be opened')
+          }
+
+          const rawWorkflow = parsed.launch.workflow
+          if (rawWorkflow) {
+            return await loadWorkflowObjectIntoCanvas(
+              rawWorkflow,
+              parsed.launch.label ?? 'Launch workflow'
+            )
+          }
+        }
+      } catch (cause) {
+        return failedLaunch(cause)
+      }
+    }
+
+    const shareId = readShareSlugFromSearch(window.location.search)
+    if (shareId) {
+      return await loadSharedWorkflowBySlug(shareId)
+    }
+    return 'not-present'
   }
 
   return { loadEditorLaunchWorkflow }
