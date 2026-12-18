@@ -190,12 +190,21 @@ function extractWorkflowCandidate(
   taskId?: string
 ): { workflow: Record<string, unknown>; label?: string } | null {
   if (!isPlainRecord(payload)) return null
-  if (isPlainRecord(payload['workflow'])) {
+  const label =
+    typeof payload['label'] === 'string'
+      ? payload['label']
+      : typeof payload['name'] === 'string'
+        ? payload['name']
+        : undefined
+  const publishedWorkflow = isPlainRecord(payload['workflow_json'])
+    ? payload['workflow_json']
+    : isPlainRecord(payload['workflow'])
+      ? payload['workflow']
+      : null
+  if (publishedWorkflow) {
     return {
-      workflow: payload['workflow'],
-      ...(typeof payload['label'] === 'string'
-        ? { label: payload['label'] }
-        : {})
+      workflow: publishedWorkflow,
+      ...(label !== undefined ? { label } : {})
     }
   }
   if (taskId && isPlainRecord(payload[taskId])) {
@@ -210,7 +219,7 @@ function extractWorkflowCandidate(
       ) {
         return { workflow: extra['extra_pnginfo']['workflow'] }
       }
-      if (isPlainRecord(prompt[2])) {
+      if (isPlainRecord(prompt[2]) && Object.keys(prompt[2]).length > 0) {
         return { workflow: prompt[2] }
       }
     }
@@ -269,7 +278,11 @@ export function installAiappFrameBridge(
   const applyLocale =
     env?.setLocale ??
     (async (locale: FrameLocale) => {
-      await setActiveLocale(locale)
+      const resolved = await setActiveLocale(locale)
+      const settingStore = useSettingStore()
+      if (settingStore.get('Comfy.Locale') !== resolved) {
+        await settingStore.set('Comfy.Locale', resolved)
+      }
     })
 
   const fetchEndpoint =
@@ -320,6 +333,19 @@ export function installAiappFrameBridge(
         return
       }
       const raw: unknown = await response.json()
+      if (
+        source.kind === 'task' &&
+        isPlainRecord(raw) &&
+        !Object.hasOwn(raw, source.taskId)
+      ) {
+        post({
+          protocol: FRAME_PROTOCOL,
+          type: 'workflowOpenFailed',
+          requestId,
+          code: 'not_found'
+        })
+        return
+      }
       const candidate = extractWorkflowCandidate(
         raw,
         source.kind === 'task' ? source.taskId : undefined

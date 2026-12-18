@@ -266,4 +266,130 @@ describe('aiappFrameBridge', () => {
 
     dispose()
   })
+
+  it('extracts aiapp-comfyui workflow_json / name for published and history prompt[2] / not_found for tasks', async () => {
+    const listeners = new Map<string, Set<EventListener>>()
+    const posted: unknown[] = []
+    const parentWindow = {
+      postMessage: (msg: unknown) => {
+        posted.push(msg)
+      }
+    }
+    const loadGraph = vi.fn(async () => true)
+    const fetchApi = vi.fn(async (route: string) => {
+      if (route === '/workflows/published/shr_abc') {
+        return new Response(
+          JSON.stringify({
+            share_id: 'shr_abc',
+            name: 'My Flow',
+            workflow_json: { nodes: [{ id: 1, type: 'Note' }], links: [] }
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        )
+      }
+      if (route === '/history/task-1') {
+        return new Response(
+          JSON.stringify({
+            'task-1': {
+              prompt: [
+                0,
+                'task-1',
+                { '1': { class_type: 'Note', inputs: {} } },
+                {},
+                []
+              ]
+            }
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        )
+      }
+      return new Response(JSON.stringify({}), {
+        status: 200,
+        headers: { 'content-type': 'application/json' }
+      })
+    })
+
+    const dispose = installAiappFrameBridge({
+      parentWindow,
+      referrer: 'http://127.0.0.1:19803/',
+      eventTarget: {
+        addEventListener: (
+          type: string,
+          fn: EventListenerOrEventListenerObject
+        ) => {
+          if (typeof fn !== 'function') return
+          const set = listeners.get(type) ?? new Set()
+          set.add(fn)
+          listeners.set(type, set)
+        },
+        removeEventListener: (
+          type: string,
+          fn: EventListenerOrEventListenerObject
+        ) => {
+          if (typeof fn !== 'function') return
+          listeners.get(type)?.delete(fn)
+        }
+      },
+      fetchApi,
+      loadGraph
+    })
+
+    const emitMessage = (data: unknown) => {
+      const event = new MessageEvent('message', {
+        origin: 'http://127.0.0.1:19803',
+        data
+      })
+      Object.defineProperty(event, 'source', { value: parentWindow })
+      for (const fn of listeners.get('message') ?? []) fn(event)
+    }
+
+    emitMessage({
+      protocol: FRAME_PROTOCOL,
+      type: 'openWorkflow',
+      requestId: 'req-pub',
+      source: { kind: 'published', slug: 'shr_abc' }
+    })
+    await vi.waitFor(() => {
+      expect(posted).toContainEqual({
+        protocol: FRAME_PROTOCOL,
+        type: 'workflowOpened',
+        requestId: 'req-pub'
+      })
+    })
+    expect(loadGraph).toHaveBeenCalledWith(
+      { nodes: [{ id: 1, type: 'Note' }], links: [] },
+      'My Flow'
+    )
+
+    emitMessage({
+      protocol: FRAME_PROTOCOL,
+      type: 'openWorkflow',
+      requestId: 'req-task-ok',
+      source: { kind: 'task', taskId: 'task-1' }
+    })
+    await vi.waitFor(() => {
+      expect(posted).toContainEqual({
+        protocol: FRAME_PROTOCOL,
+        type: 'workflowOpened',
+        requestId: 'req-task-ok'
+      })
+    })
+
+    emitMessage({
+      protocol: FRAME_PROTOCOL,
+      type: 'openWorkflow',
+      requestId: 'req-task-missing',
+      source: { kind: 'task', taskId: 'task-missing' }
+    })
+    await vi.waitFor(() => {
+      expect(posted).toContainEqual({
+        protocol: FRAME_PROTOCOL,
+        type: 'workflowOpenFailed',
+        requestId: 'req-task-missing',
+        code: 'not_found'
+      })
+    })
+
+    dispose()
+  })
 })
