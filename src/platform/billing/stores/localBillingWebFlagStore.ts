@@ -4,7 +4,7 @@ import { defineStore } from 'pinia'
 import { computed, watch } from 'vue'
 import { z } from 'zod'
 
-import { getComfyCloudBaseUrl } from '@/config/comfyApi'
+import { getComfyCloudBaseUrl, isAiappManagedHost } from '@/config/comfyApi'
 import {
   desktopHostTokenRecoveries,
   desktopHostUser
@@ -43,6 +43,7 @@ const ALL_OFF: LocalCloudFlags = {
 }
 
 async function readServedFlags(): Promise<LocalCloudFlags | null> {
+  if (isAiappManagedHost()) return null
   try {
     const token = await useAuthStore().getIdToken()
     if (!token) return null

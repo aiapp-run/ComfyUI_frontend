@@ -7,7 +7,8 @@ import {
   getComfyApiBaseUrl,
   getComfyCloudBaseUrl,
   getComfyPlatformBaseUrl,
-  getComfyWorkspaceOrigin
+  getComfyWorkspaceOrigin,
+  isAiappManagedHost
 } from './comfyApi'
 
 vi.mock(import('@/scripts/api'))
@@ -125,5 +126,20 @@ describe('compatibility with comfyui servers that predate the override keys', ()
     expect(getComfyApiBaseUrl()).toBe('https://stagingapi.comfy.org')
     expect(getComfyCloudBaseUrl()).toBe('https://testcloud.comfy.org')
     expect(getComfyPlatformBaseUrl()).toBe('https://stagingplatform.comfy.org')
+  })
+})
+
+describe('isAiappManagedHost', () => {
+  it.for([
+    ['comfyui.aiapp.run', true],
+    ['staging-comfyui.aiapp.run', true],
+    ['comfyui.aiapp.localhost', true],
+    ['domon.ai', true],
+    ['localhost', false],
+    ['127.0.0.1', false],
+    ['cloud.comfy.org', false],
+    ['evil-aiapp.run', false]
+  ] as const)('returns %s for %s', ([hostname, expected]) => {
+    expect(isAiappManagedHost(hostname)).toBe(expected)
   })
 })

@@ -11,7 +11,10 @@ import { delay } from 'es-toolkit'
 import { readonly, shallowRef, watch } from 'vue'
 import type { z } from 'zod'
 
-import { getBuildTimeComfyCloudBaseUrl } from '@/config/comfyApi'
+import {
+  getBuildTimeComfyCloudBaseUrl,
+  isAiappManagedHost
+} from '@/config/comfyApi'
 
 const zOpenOnCloudRollout = zGetFeaturesResponse.pick({
   open_on_cloud_enabled: true,
@@ -158,6 +161,7 @@ async function fetchRollout(
   signal: AbortSignal,
   retry: boolean
 ): Promise<RolloutAttempt | undefined> {
+  if (isAiappManagedHost()) return
   try {
     const endpoint = new URL('/api/features', getBuildTimeComfyCloudBaseUrl())
     if (endpoint.protocol !== 'https:') return

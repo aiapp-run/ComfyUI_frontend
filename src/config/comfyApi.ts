@@ -78,3 +78,18 @@ export function getComfyWorkspaceOrigin(): string | null {
   const url = parseUrl(workspaceUrl ?? '')
   return url?.protocol === 'https:' ? url.origin : null
 }
+
+const AIAPP_MANAGED_HOST_RE =
+  /(?:^|\.)(?:aiapp\.run|aiapp\.localhost|domon\.ai)$/i
+
+/** True on AIApp-managed or self-hosted Domon hosts where Comfy.org cloud rollout/billing phone-home must stay disabled. */
+export function isAiappManagedHost(
+  hostname: string = typeof window !== 'undefined'
+    ? window.location.hostname
+    : ''
+): boolean {
+  if (import.meta.env.VITE_AIAPP_DISABLE_COMFY_CLOUD === 'true') {
+    return true
+  }
+  return AIAPP_MANAGED_HOST_RE.test(hostname.trim())
+}
