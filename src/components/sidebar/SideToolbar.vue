@@ -102,6 +102,7 @@ import CurrentUserButton from '@/platform/account/components/CurrentUserButton.v
 import LoginButton from '@/platform/auth/components/LoginButton.vue'
 import { useCurrentUser } from '@/platform/auth/composables/useCurrentUser'
 import { useFeatureFlags } from '@/composables/useFeatureFlags'
+import { isAiappManagedHost } from '@/config/comfyApi'
 import { isCloud, isDesktop, isNightly } from '@/platform/distribution/types'
 import { useSettingStore } from '@/platform/settings/settingStore'
 import { useTelemetry } from '@comfyorg/telemetry'
@@ -147,7 +148,12 @@ const showProfileButton = computed(
   () => flags.billingNewUxEnabled && isLoggedIn.value
 )
 const showLoginButton = computed(
-  () => flags.billingNewUxEnabled && !isLoggedIn.value && !isCloud
+  () =>
+    flags.billingNewUxEnabled &&
+    !isLoggedIn.value &&
+    !isCloud &&
+    flags.showSignInButton !== false &&
+    !isAiappManagedHost()
 )
 const commandStore = useCommandStore()
 const canvasStore = useCanvasStore()

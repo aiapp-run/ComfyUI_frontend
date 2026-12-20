@@ -9,6 +9,7 @@ import { useTelemetry } from '@comfyorg/telemetry'
 
 import { useCurrentUser } from '@/platform/auth/composables/useCurrentUser'
 import { useFeatureFlags } from '@/composables/useFeatureFlags'
+import { isAiappManagedHost } from '@/config/comfyApi'
 
 import { useSettingStore } from '@/platform/settings/settingStore'
 import { useCommandStore } from '@/platform/keybindings/commandStore'
@@ -37,6 +38,7 @@ const spies = vi.hoisted(() => ({
 }))
 
 const distribution = vi.hoisted(() => ({ isCloud: false }))
+vi.mock(import('@/config/comfyApi'), { spy: true })
 
 vi.mock(import('@/platform/distribution/types'), () => ({
   get isCloud() {
@@ -282,6 +284,7 @@ describe('SideToolbar', () => {
 
   describe('sign-in button', () => {
     beforeEach(() => {
+      vi.mocked(isAiappManagedHost).mockReturnValue(false)
       useCurrentUser().isLoggedIn = computed(() => false)
     })
 
@@ -314,6 +317,22 @@ describe('SideToolbar', () => {
     it('stays out of the sidebar on Cloud', () => {
       vi.mocked(useFeatureFlags().flags).billingNewUxEnabled = true
       distribution.isCloud = true
+      renderToolbar()
+
+      expect(screen.queryByTestId('login-button')).not.toBeInTheDocument()
+    })
+
+    it('stays out of the sidebar when show_signin_button feature flag is false', () => {
+      vi.mocked(useFeatureFlags().flags).billingNewUxEnabled = true
+      vi.mocked(useFeatureFlags().flags).showSignInButton = false
+      renderToolbar()
+
+      expect(screen.queryByTestId('login-button')).not.toBeInTheDocument()
+    })
+
+    it('stays out of the sidebar on AIApp-managed hosts', () => {
+      vi.mocked(useFeatureFlags().flags).billingNewUxEnabled = true
+      vi.mocked(isAiappManagedHost).mockReturnValue(true)
       renderToolbar()
 
       expect(screen.queryByTestId('login-button')).not.toBeInTheDocument()

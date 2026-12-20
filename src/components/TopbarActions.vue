@@ -57,6 +57,7 @@ import Button from '@comfyorg/design-system/button/Button'
 import { useCurrentUser } from '@/platform/auth/composables/useCurrentUser'
 import { useAppMode } from '@/composables/useAppMode'
 import { useFeatureFlags } from '@/composables/useFeatureFlags'
+import { isAiappManagedHost } from '@/config/comfyApi'
 import { isCloud, isNightly } from '@/platform/distribution/types'
 import { useSettingStore } from '@/platform/settings/settingStore'
 import { openFeedbackDialog } from '@/platform/support/feedbackDialog'
@@ -89,7 +90,9 @@ const showLoginButton = computed(
   () =>
     !isSignedIn.value &&
     isProfileInTopbar.value &&
-    api.serverFeatureFlagsSettled.value
+    api.serverFeatureFlagsSettled.value &&
+    flags.showSignInButton !== false &&
+    !isAiappManagedHost()
 )
 const comfyAgentNotReady = computed(() =>
   agentPanelStore.enabled ||

@@ -21,6 +21,7 @@ import { createI18n } from 'vue-i18n'
 
 import { useCurrentUser } from '@/platform/auth/composables/useCurrentUser'
 import { useFeatureFlags } from '@/composables/useFeatureFlags'
+import { isAiappManagedHost } from '@/config/comfyApi'
 import { useTelemetry } from '@comfyorg/telemetry'
 import { openDeployToComfyApiDialog } from '@/platform/workflow/deploy/composables/lazyDeployToComfyApiDialog'
 
@@ -66,6 +67,7 @@ vi.mock(
 vi.mock(import('@/platform/auth/composables/useCurrentUser'))
 
 const distribution = vi.hoisted(() => ({ isCloud: false, isDesktop: false }))
+vi.mock(import('@/config/comfyApi'), { spy: true })
 vi.mock(import('@/platform/distribution/types'), () => ({
   get isCloud() {
     return distribution.isCloud
@@ -236,6 +238,7 @@ function createComfyActionbarStub(actionbarTarget: HTMLElement) {
 describe('TopMenuSection', () => {
   beforeEach(() => {
     mockData.setShowConflictRedDot(false)
+    vi.mocked(isAiappManagedHost).mockReturnValue(false)
   })
 
   describe('authentication state', () => {
@@ -278,6 +281,18 @@ describe('TopMenuSection', () => {
 
       it('moves LoginButton out of the top bar while billing_new_ux_enabled is on', () => {
         Object.assign(useFeatureFlags().flags, { billingNewUxEnabled: true })
+        createLegacyTabBarWrapper()
+        expect(screen.queryByTestId('login-button')).not.toBeInTheDocument()
+      })
+
+      it('hides LoginButton when show_signin_button feature flag is false', () => {
+        Object.assign(useFeatureFlags().flags, { showSignInButton: false })
+        createLegacyTabBarWrapper()
+        expect(screen.queryByTestId('login-button')).not.toBeInTheDocument()
+      })
+
+      it('hides LoginButton on AIApp-managed hosts', () => {
+        vi.mocked(isAiappManagedHost).mockReturnValue(true)
         createLegacyTabBarWrapper()
         expect(screen.queryByTestId('login-button')).not.toBeInTheDocument()
       })

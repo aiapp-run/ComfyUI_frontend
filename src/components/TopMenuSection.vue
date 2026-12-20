@@ -80,7 +80,9 @@
                 v-else-if="
                   !isLoggedIn &&
                   !isIntegratedTabBar &&
-                  !flags.billingNewUxEnabled
+                  !flags.billingNewUxEnabled &&
+                  flags.showSignInButton !== false &&
+                  !isAiappManagedHost()
                 "
               />
               <Button
@@ -232,6 +234,7 @@ import { useQueueUIStore } from '@/platform/queue/stores/queueStore'
 import { usePropertiesPanelStore } from '@/renderer/extensions/propertiesPanel/propertiesPanelStore'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { isCloud } from '@/platform/distribution/types'
+import { isAiappManagedHost } from '@/config/comfyApi'
 import CloudButton from '@/components/CloudButton.vue'
 import { canHandOffToCloud } from '@/platform/openOnCloud/localHandoffProtocol'
 import { useCloudWorkflowCheckStore } from '@/platform/openOnCloud/stores/cloudWorkflowCheckStore'
